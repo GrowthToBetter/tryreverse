@@ -49,39 +49,77 @@ interface QuizData {
 }
 
 // Base URL API untuk wayground.com
-const WAYGROUND_API_BASE = 'https://wayground.com';
+const WAYGROUND_API_BASE = 'https://wayground.com'; // Hapus spasi ekstra
 
 // --- Fungsi untuk mengambil data game dari Vue (Disesuaikan untuk Wayground) ---
 // Kita coba beberapa struktur umum yang ditemukan sebelumnya
+// Dan tambahkan pencarian elemen root yang lebih fleksibel
 async function getGameState(): Promise<GameState> {
+  // Tunggu hingga DOM siap dan coba beberapa selector umum untuk elemen root Vue
   await new Promise<void>((resolve) => {
-    if (document.querySelector('body > div')) resolve();
-    const observer = new MutationObserver(() => {
-      if (document.querySelector('body > div')) {
-        resolve();
-        observer.disconnect();
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => resolve());
+    } else {
+      // Jika DOM sudah siap, lanjutkan segera
+      resolve();
+    }
   });
 
-  const rootElement = document.querySelector('body > div') as VueElement | null;
-  if (!rootElement || !rootElement.__vue__) {
-    throw new Error('Vue root instance tidak ditemukan di Wayground.');
+  // Coba beberapa kemungkinan selector untuk elemen root Vue
+  const possibleSelectors = [
+    'body > div', // Selector asli
+    'body > div.app', // Jika ada kelas 'app'
+    'body > div#app', // Jika ada id 'app'
+    'body > div.root-component', // Berdasarkan selector sebelumnya di thread ini
+    'div.root-component', // Alternatif tanpa body >
+    '.root-component', // Alternatif lain
+    // Tambahkan selector lain yang mungkin Anda lihat di DOM
+  ];
+
+  let vueInstance: any = null;
+  let foundElement: Element | null = null;
+
+  for (const selector of possibleSelectors) {
+    foundElement = document.querySelector(selector);
+    if (foundElement && (foundElement as VueElement).__vue__) {
+      vueInstance = (foundElement as VueElement).__vue__;
+      console.debug(`Found Vue instance on element selected by: ${selector}`); // Debug log
+      break; // Hentikan loop jika ditemukan
+    }
   }
 
-  const vue = rootElement.__vue__;
+  // Jika tidak ditemukan melalui selector, coba cari secara manual di body (opsional, bisa lambat)
+  if (!vueInstance) {
+    console.debug("Vue instance not found using selectors, trying manual search in body..."); // Debug log
+    const allElements = document.body.querySelectorAll('*');
+    // Perbaikan: Konversi NodeListOf ke array untuk iterasi yang aman
+    for (const elem of Array.from(allElements)) {
+      if ((elem as VueElement).__vue__) {
+        vueInstance = (elem as VueElement).__vue__;
+        foundElement = elem;
+        console.debug(`Found Vue instance manually on element:`, elem); // Debug log
+        break;
+      }
+    }
+  }
+
+  if (!vueInstance) {
+    console.debug("DOM elements inspected:", document.querySelectorAll('*').length); // Debug log - jumlah elemen
+    throw new Error('Vue root instance tidak ditemukan di Wayground. DOM mungkin belum siap atau struktur berbeda.');
+  }
+
   // Coba beberapa struktur state game yang mungkin ada di Wayground
-  let gameState: GameState | undefined = vue.$store?._vm?._data?.$$state?.game;
+  let gameState: GameState | undefined = vueInstance.$store?._vm?._data?.$$state?.game;
   if (!gameState) {
-      gameState = vue.$store?._vm?._data?._state?.v?.game;
+      gameState = vueInstance.$store?._vm?._data?._state?.v?.game;
   }
   if (!gameState) {
-      gameState = vue.$store?._vm?._data?.state?.game;
+      gameState = vueInstance.$store?._vm?._data?.state?.game;
   }
-  // Tambahkan lebih banyak cek jika perlu
+  // Tambahkan lebih banyak cek jika perlu berdasarkan inspeksi manual di DevTools
 
   if (!gameState) {
+    console.debug("Game state structure not found in Vue instance. Available properties:", Object.keys(vueInstance.$store?._vm?._data || {})); // Debug log
     throw new Error('Game state tidak ditemukan dalam Vue store di Wayground.');
   }
 
@@ -197,14 +235,17 @@ const highlightAnswers = (question: QuizQuestion): void => { // Tambahkan type h
      return;
   }
 
-  const arr: HTMLElement[] = Array.prototype.slice.call(questionsElem.children);
+  // Perubahan di sini: Gunakan Array.from dan konversi tipe
+  const arr: HTMLElement[] = Array.from(questionsElem.children, child => child as HTMLElement);
 
-  // --- Perubahan Utama: Cocokkan struktur jawaban dari Wayground API ---
+  // --- Perubahan Utama: Deklarasikan dan isi correctIndices di sini ---
+  let correctIndices: number[] = []; // Tipe eksplisit untuk array nomor
+
+  // Cocokkan struktur jawaban dari Wayground API
   // Dari permintaan jaringan dan skrip asli, struktur bisa seperti:
   // question.structure.answer
   // atau question.structure.options[] dengan isCorrect
   let answerData = question.structure?.answer;
-  let correctIndices: number[] = []; // Tipe eksplisit untuk array nomor
 
   if (answerData !== undefined) {
       // Jika answerData adalah array (banyak jawaban)
@@ -237,7 +278,7 @@ const highlightAnswers = (question: QuizQuestion): void => { // Tambahkan type h
 
   // Filter dan soroti jawaban salah
   arr.forEach((e: HTMLElement, index: number) => { // Gunakan index dari forEach
-    let isCorrect = correctIndices.includes(index);
+    let isCorrect = correctIndices.includes(index); // Gunakan correctIndices yang sudah didefinisikan
 
     if (!isCorrect) {
       changeElementOpacity(e);
