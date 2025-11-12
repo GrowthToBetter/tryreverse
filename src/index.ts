@@ -1,110 +1,303 @@
-/*
-Quizizz-cheat
-Copyright (C) gbaranski
+// --- Skrip Wayground API Fetching (Disesuaikan dari gbaranski/quizizz-cheat) ---
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+// --- Definisi Tipe Dasar ---
+// Kita definisikan tipe sederhana untuk objek Vue, Game State, dan Question
+// Ini membantu TypeScript memahami struktur data kita
 
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-github repository: https://github.com/gbaranski/quizizz-cheat
-email: root@gbaranski.com
-*/
-
-
-
-
-import { VueElement, QuizQuestion, QuizInfo } from "./types";
-
-const getQuestionsElement = () => {
-  const questionsElem = document.querySelector(
-    "body > div > div.root-component > div > div > div > div.page-container.in-quiz > div.screen.screen-game > div.transitioner.transitioner-component > div > div > div > div > div > div.options-container > div"
-  );
-  if (!questionsElem)
-    throw new Error("Unable to retreive questions list element");
-
-  return questionsElem;
-};
-
-const changeElementOpacity = (elem: HTMLElement) => {
-  elem.style.opacity = "20%";
-};
-
-const highlightAnswers = (question: QuizQuestion) => {
-  const questionsElem = getQuestionsElement();
-  const arr: VueElement[] = Array.prototype.slice.call(questionsElem.children);
-
-  if (Array.isArray(question.structure.answer) && question.structure.answer.length < 1 && question.structure.options) {
-    const answers = question.structure.options.map((option) => option.text).join(" or ");
-    alert(answers);
-
-    return;
-  }
-
-  arr.filter((e) => {
-    if (Array.isArray(question.structure.answer) && question.structure.answer.length > 0) {
-      return !(question.structure.answer.some((ansID) => e.__vue__.optionData.actualIndex === ansID));
-    } else if(typeof question.structure.answer == "number") {
-      return e.__vue__.optionData.actualIndex !== question.structure.answer
-    } else {
-      console.error("Fail detecting type of question: ", question);
-    }
-  }).forEach(changeElementOpacity);
+interface VueElement extends HTMLElement {
+  __vue__?: any; // Tipe __vue__ bisa bervariasi, gunakan 'any' untuk fleksibilitas
 }
 
-const getQuestionInfo = (): {
+interface GameState {
+  data: {
+    roomHash?: string;
+    quizId?: string;
+    roomCode?: string;
+    // tambahkan field lain jika diperlukan
+  };
+  player: {
+    playerId?: string;
+    id?: string;
+    // tambahkan field lain jika diperlukan
+  };
+  questions: {
+    currentId?: string;
+    // tambahkan field lain jika diperlukan
+  };
+  // tambahkan field game state lainnya jika diperlukan
+  // misalnya: roomHash?: string; quizId?: string; dll.
+}
+
+interface QuizQuestion {
+  _id: string;
+  structure: {
+    answer?: number | number[]; // Jawaban bisa berupa nomor atau array nomor
+    options?: Array<{
+      text: string;
+      isCorrect?: boolean;
+      // tambahkan field lain dari opsi jika diperlukan
+    }>;
+    // tambahkan field structure lainnya jika diperlukan
+  };
+  // tambahkan field pertanyaan lainnya jika diperlukan
+}
+
+interface QuizData {
+  data: {
+    questions: QuizQuestion[];
+  };
+}
+
+// Base URL API untuk wayground.com
+const WAYGROUND_API_BASE = 'https://wayground.com';
+
+// --- Fungsi untuk mengambil data game dari Vue (Disesuaikan untuk Wayground) ---
+// Kita coba beberapa struktur umum yang ditemukan sebelumnya
+async function getGameState(): Promise<GameState> {
+  await new Promise<void>((resolve) => {
+    if (document.querySelector('body > div')) resolve();
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('body > div')) {
+        resolve();
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+
+  const rootElement = document.querySelector('body > div') as VueElement | null;
+  if (!rootElement || !rootElement.__vue__) {
+    throw new Error('Vue root instance tidak ditemukan di Wayground.');
+  }
+
+  const vue = rootElement.__vue__;
+  // Coba beberapa struktur state game yang mungkin ada di Wayground
+  let gameState: GameState | undefined = vue.$store?._vm?._data?.$$state?.game;
+  if (!gameState) {
+      gameState = vue.$store?._vm?._data?._state?.v?.game;
+  }
+  if (!gameState) {
+      gameState = vue.$store?._vm?._data?.state?.game;
+  }
+  // Tambahkan lebih banyak cek jika perlu
+
+  if (!gameState) {
+    throw new Error('Game state tidak ditemukan dalam Vue store di Wayground.');
+  }
+
+  return gameState;
+}
+
+// Fungsi untuk mendapatkan informasi pertanyaan saat ini (Disesuaikan)
+const getQuestionInfo = async (): Promise<{
   questionID: string;
   roomHash: string;
   playerId: string;
   quizID: string;
   roomCode: string;
-} => {
-  const rootObject = document.querySelector("body > div") as VueElement | null;
-  if (!rootObject) throw new Error("Could not retrieve root object");
-  const vue = rootObject.__vue__;
+}> => {
+  const gameState = await getGameState(); // Gunakan fungsi baru
 
-  return { 
-    roomHash:   vue.$store._vm._data.$$state.game.data.roomHash, 
-    playerId:   vue.$store._vm._data.$$state.game.player.playerId, 
-    quizID:     vue.$store._vm._data.$$state.game.data.quizId,
-    roomCode:   vue.$store._vm._data.$$state.game.data.roomCode,
-    questionID: vue.$store._vm._data.$$state.game.questions.currentId,
+  return {
+    // Cocokkan nama field dengan struktur gameState di Wayground
+    roomHash:   gameState.data.roomHash || gameState['roomHash'] || '',
+    playerId:   gameState.player.playerId || gameState.player['id'] || '',
+    quizID:     gameState.data.quizId || gameState['quizId'] || '',
+    roomCode:   gameState.data.roomCode || gameState['roomCode'] || '',
+    questionID: gameState.questions.currentId || gameState['currentQuestionId'] || '',
   };
 };
 
-const getRoomHash = (): string => {
-  const rootObject = document.querySelector("body > div") as VueElement | null;
-  if (!rootObject) throw new Error("Could not retrieve root object");
-  const vue = rootObject.__vue__;
+// Fungsi untuk mendapatkan roomHash (Disesuaikan)
+const getRoomHash = async (): Promise<string> => {
+  const gameState = await getGameState(); // Gunakan fungsi baru
+  return gameState.data.roomHash || gameState['roomHash'] || '';
+};
 
-  return vue.$store._vm._data.$$state.game.data.roomHash;
+// --- Fungsi untuk mengambil data kuis dari API Wayground ---
+// Kita gunakan endpoint /quiz-info yang ditemukan dari jaringan
+async function fetchQuizDataFromWayground(): Promise<QuizData> {
+  try {
+    const roomHash = await getRoomHash();
+    if (!roomHash) {
+        throw new Error('RoomHash tidak ditemukan untuk mengambil data kuis dari Wayground.');
+    }
+
+    // Bangun URL API berdasarkan endpoint /quiz-info
+    const quizInfoUrl = `${WAYGROUND_API_BASE}/_gameapi/main/public/v1/games/${roomHash}/quiz-info?gameState=running&gameType=async&fetchQuizName=false`; // Ganti gameType jika perlu (solo, live, dll)
+    console.log('Mengambil data kuis dari (Wayground API):', quizInfoUrl);
+
+    const response = await fetch(quizInfoUrl, {
+        method: 'GET',
+        headers: {
+            'Accept': 'application/json',
+            // Sertakan cookie jika diperlukan untuk otorisasi
+            // 'X-CSRF-Token': getCSRFToken(), // Jika diperlukan
+            // 'X-Quizizz-Uid': getQuizizzUid(), // Jika diperlukan
+        },
+        credentials: 'include' // Sertakan cookie
+    });
+
+    if (!response.ok) {
+        console.error(`Request Wayground quiz-info gagal: ${response.status} ${response.statusText}`);
+        const errorText = await response.text();
+        console.error('Detail error:', errorText);
+        throw new Error(`Gagal mengambil data dari Wayground API: ${response.status}`);
+    }
+
+    const quizData: QuizData = await response.json();
+    console.log('Data kuis diterima dari Wayground API (quiz-info):', quizData);
+    // quizData kemungkinan besar langsung berisi { data: { questions: [...] } }
+    return quizData;
+
+  } catch (error) {
+    console.error('Kesalahan saat mengambil data kuis dari Wayground API:', error);
+    throw error;
+  }
 }
 
-const msg = `%c 
-    Script created by gbaranski#5119! 
-    https://github.com/gbaranski/quizizz-cheat
+
+// --- Fungsi untuk mendapatkan elemen opsi (Disesuaikan jika perlu) ---
+const getQuestionsElement = (): HTMLElement => {
+  // Coba beberapa selector umum untuk kontainer opsi
+  const selectors = [
+    "div.options-container",
+    ".options-container",
+    "[class*='options' i][class*='container' i]",
+    ".screen-game .options-container", // Lebih spesifik
+    // Tambahkan selector lain jika struktur berbeda
+  ];
+
+  for (const selector of selectors) {
+    const elem = document.querySelector<HTMLElement>(selector);
+    if (elem && elem.children.length > 0) {
+      const firstChild = elem.children[0] as VueElement;
+      // Pastikan elemen anak memiliki data Vue untuk opsi
+      if (firstChild && firstChild.__vue__ && firstChild.__vue__.optionData) {
+         // console.debug("Found options container:", elem); // Opsional
+         return elem;
+      }
+    }
+  }
+  throw new Error("Unable to retrieve questions list element on Wayground. Selectors might be outdated.");
+};
+
+// --- Fungsi untuk mengubah opasitas elemen (Menyoroti jawaban salah) ---
+const changeElementOpacity = (elem: HTMLElement): void => { // Tambahkan type hint
+  elem.style.opacity = "0.2"; // Ganti dari "20%" ke 0.2
+};
+
+// --- Fungsi untuk menyoroti jawaban benar (Disesuaikan untuk struktur Wayground/Quizizz) ---
+const highlightAnswers = (question: QuizQuestion): void => { // Tambahkan type hint
+  let questionsElem: HTMLElement;
+  try {
+     questionsElem = getQuestionsElement();
+  } catch (e) {
+     console.error("Failed to get questions element:", (e as Error).message); // Type assertion untuk error
+     return;
+  }
+
+  const arr: HTMLElement[] = Array.prototype.slice.call(questionsElem.children);
+
+  // --- Perubahan Utama: Cocokkan struktur jawaban dari Wayground API ---
+  // Dari permintaan jaringan dan skrip asli, struktur bisa seperti:
+  // question.structure.answer
+  // atau question.structure.options[] dengan isCorrect
+  let answerData = question.structure?.answer;
+  let correctIndices: number[] = []; // Tipe eksplisit untuk array nomor
+
+  if (answerData !== undefined) {
+      // Jika answerData adalah array (banyak jawaban)
+      if (Array.isArray(answerData)) {
+          correctIndices = answerData as number[]; // Type assertion jika diperlukan
+      } else {
+          // Jika answerData adalah nomor (satu jawaban)
+          correctIndices = [answerData as number]; // Type assertion
+      }
+  } else if (question.structure?.options) {
+      // Jika tidak ada 'answer', coba cari dari isCorrect di options
+      question.structure.options.forEach((opt, idx) => {
+          if (opt.isCorrect) {
+              correctIndices.push(idx);
+          }
+      });
+  }
+
+  // Jika tidak ada jawaban yang ditemukan
+  if (correctIndices.length === 0) {
+    // Jika ada opsi teks, mungkin tampilkan semua sebagai kemungkinan
+    if (question.structure?.options) {
+        const answers = question.structure.options.map((option) => option.text).join(" or ");
+        console.info("Possible answers (no specific correct ID found):", answers);
+    } else {
+        console.warn("No answer data found for question:", question._id);
+    }
+    return; // Keluar jika tidak ada jawaban untuk disorot
+  }
+
+  // Filter dan soroti jawaban salah
+  arr.forEach((e: HTMLElement, index: number) => { // Gunakan index dari forEach
+    let isCorrect = correctIndices.includes(index);
+
+    if (!isCorrect) {
+      changeElementOpacity(e);
+    } else {
+      // Opsional: Tambahkan indikator untuk jawaban benar
+      e.style.border = "2px solid green";
+      console.log("Jawaban benar disorot (index):", index, e);
+    }
+  });
+}
+
+const msg = `%c
+    Modified Script for Wayground (Fetching API Method)!
+    Based on gbaranski/quizizz-cheat
       `;
 
-
+// --- Fungsi utama ---
 (async () => {
-  console.log(msg, "color: red;");
+  console.log(msg, "color: blue; font-weight: bold;");
 
-  const quiz: QuizInfo = await (await fetch(`https://quizizz.com/_api/main/game/${getRoomHash()}`)).json();
+  let quizData: QuizData;
+  try {
+    // Ambil data kuis dari API Wayground
+    quizData = await fetchQuizDataFromWayground();
+    if (!quizData || !quizData.data || !Array.isArray(quizData.data.questions)) {
+        throw new Error("Struktur data kuis dari Wayground API tidak valid.");
+    }
+    console.log("Quiz data fetched successfully from Wayground API.");
+  } catch (fetchError) {
+    console.error("Error fetching quiz data from Wayground API:", fetchError);
+    return; // Hentikan eksekusi jika gagal mengambil data
+  }
 
   let lastQuestionID: string | undefined = undefined;
 
-  setInterval(() => {
-    const questionInfo = getQuestionInfo();
-    if (questionInfo.questionID !== lastQuestionID) {
-      for (const q of quiz.data.questions) {
-        if (questionInfo.questionID === q._id) {
-          console.log({q});
-          highlightAnswers(q);
+  const checkForNewQuestion = async () => {
+    try {
+      const questionInfo = await getQuestionInfo(); // Gunakan versi async
+      if (questionInfo.questionID !== lastQuestionID) {
+        console.log("New question detected (Wayground API):", questionInfo.questionID);
+        // Cari pertanyaan dalam data yang diambil
+        const foundQuestion = quizData.data.questions.find((q) => q._id === questionInfo.questionID);
+        if (foundQuestion) {
+          console.log("Found question details (Wayground API):", foundQuestion);
+          highlightAnswers(foundQuestion);
           lastQuestionID = questionInfo.questionID;
+        } else {
+          console.warn("Question ID not found in fetched quiz data from Wayground API:", questionInfo.questionID);
         }
       }
+    } catch (infoError) {
+      // Ini bisa terjadi saat game sedang loading
+      // console.debug("Could not get question info (Wayground API):", (infoError as Error).message);
     }
-  }, 500)
+  };
 
+  // Jalankan sekali saat skrip dimulai
+  await checkForNewQuestion();
+  // Cek secara berkala
+  setInterval(checkForNewQuestion, 500);
+
+  console.log("Question monitoring started for Wayground (API Method).");
 })();

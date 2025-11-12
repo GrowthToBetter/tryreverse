@@ -5,7 +5,7 @@
   "main": "src/index.ts",
   "private": true,
   "scripts": {
-    "build": "webpack"
+    "build": "node --openssl-legacy-provider ./node_modules/webpack/bin/webpack.js"
   },
   "repository": {
     "type": "git",
